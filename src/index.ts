@@ -93,7 +93,7 @@ const MAX_PTY_ROWS = 300;
 // Long waits keep output in the session buffer and use output-driven updates.
 const LONG_WAIT_THRESHOLD_MS = 30_000;
 const LONG_WAIT_UPDATE_INTERVAL_MS = 30_000;
-const YIELD_DESCRIPTION = `Minimum 0 (return without waiting), no built-in maximum. ${MAX_YIELD_ENV_VAR} clamps longer waits to the configured cap.`;
+const YIELD_DESCRIPTION = `Minimum 0 (return without waiting), no built-in maximum.`;
 
 /**
  * Google-compatible string enum schema (plain `type: "string"` + `enum`,
@@ -901,31 +901,30 @@ export default function (pi: ExtensionAPI) {
 		name: "exec_command",
 		label: "exec_command",
 		description:
-			'Run a command in a persistent session. `[running #N]` means N is the session_id; `[exited ok]` or `[exited error N]` means the command finished. on_exit defaults to "none". Only pass on_exit: "wake" when the human explicitly wants auto-resume on unobserved exit. Use write_stdin with on_exit to change the policy.',
+			'Run a command in a persistent session. [running #N] means N is the session_id; [exited ok] or [exited error N] means the command finished with exit code 0 or N.',
 		promptSnippet: "Run a routine shell command or an async/interactive task",
 		promptGuidelines: [
-			"exec_command & write_stdin: Use the default wait for routine commands and their final poll. Use a short wait when starting or driving an interactive task.",
-			"exec_command: Use yield_time_ms: 0 to start a background task and return without waiting.",
-			"exec_command: Long-running commands return a session_id (#N) you can use to drive write_stdin.",
+			"exec_command & write_stdin: Use the default yield_time_ms for routine commands and their final poll. Use a short yield_time_ms when starting or driving an interactive task. Use yield_time_ms: 0 to start a background task and return without waiting.",
+			"exec_command & write_stdin: Only set on_exit to wake when the user asks for auto-resume.",
 		],
 		outputSchema: execCommandScriptResultSchema,
 		parameters: Type.Object({
 			cmd: Type.String({ description: "Shell command to execute." }),
-			workdir: Type.Optional(Type.String({ description: "Working directory. Defaults to the session cwd." })),
+			workdir: Type.Optional(Type.String({ description: "Working directory. Defaults to <cwd>." })),
 			shell: Type.Optional(
 				Type.String({
 					description: "Shell binary to run the command. Default is bash. On Windows you can also use cmd, powershell or pwsh.",
 				}),
 			),
-			tty: Type.Optional(Type.Boolean({ description: "Allocate a terminal and return its current visible screen. Default false (plain pipes)." })),
+			tty: Type.Optional(Type.Boolean({ description: "Allocate a terminal and return its current visible screen. Default false." })),
 			cols: Type.Optional(
 				Type.Number({
-					description: `PTY width in columns (tty: true only; ignored for pipes). Default ${DEFAULT_PTY_COLS}, clamped to [${MIN_PTY_COLS}, ${MAX_PTY_COLS}].`,
+					description: `PTY width in columns (tty mode only). Default ${DEFAULT_PTY_COLS}, clamped to [${MIN_PTY_COLS}, ${MAX_PTY_COLS}].`,
 				}),
 			),
 			rows: Type.Optional(
 				Type.Number({
-					description: `PTY height in rows (tty: true only; ignored for pipes). Default ${DEFAULT_PTY_ROWS}, clamped to [${MIN_PTY_ROWS}, ${MAX_PTY_ROWS}].`,
+					description: `PTY height in rows (tty mode only). Default ${DEFAULT_PTY_ROWS}, clamped to [${MIN_PTY_ROWS}, ${MAX_PTY_ROWS}].`,
 				}),
 			),
 			yield_time_ms: Type.Optional(
@@ -937,7 +936,7 @@ export default function (pi: ExtensionAPI) {
 			on_exit: Type.Optional(
 				StringEnum(
 					["none", "wake"] as const,
-					'"none" (default): no auto-resume; poll with write_stdin. "wake": ONE follow-up notification on unobserved exit that resumes the agent — only when the human explicitly wants auto-resume. Change later via write_stdin. A completion observed directly by a tool result consumes the wake.',
+					'none: no auto-resume (default). wake: one follow-up notification on unobserved exit that resumes the agent. An observed exit consumes the wake.',
 				),
 			),
 		}),
@@ -956,17 +955,11 @@ export default function (pi: ExtensionAPI) {
 		name: "write_stdin",
 		label: "write_stdin",
 		description:
-			"Send input, poll for output or exit, or change a session's wake policy. Use `chars` for text with C-style escapes (e.g. \\x03 Ctrl-C, \\x1b ESC, \\n newline) or `chars_hex` for exact bytes. Use on_exit to change wake policy. Omit both input fields to poll. #N in the tool output is the session ID.",
-		promptSnippet: "Send input, poll or collect output, or change a session's wake policy",
+			"Send input, poll, or change a session's wake policy. Use chars for a string or chars_hex for exact bytes. Don't use chars and chars_hex at the same time. Use on_exit to change wake policy. Omit both input fields to just poll. #N in the tool reply is the session_id.",
 		promptGuidelines: [
-			"write_stdin: Don't use chars and chars_hex at the same time.",
-			"write_stdin: Don't poll again after collecting a session's final output. You can still collect an exit shown by list_sessions.",
-			'write_stdin: Only set on_exit to "wake" when the human asks for auto-resume. To disarm a pending wake promptly, use on_exit: "none" with just the session ID. An exit collected by a poll consumes its wake.',
-			"write_stdin: In tty sessions, submit lines with \\r (the Enter key) rather than \\n: POSIX terminals accept both, but Windows console programs only execute input on \\r.",
-			"write_stdin: In tty sessions, each reply shows the current visible screen. Read it as a snapshot; do not append it to earlier replies.",
-			"exec_command, write_stdin: For very noisy jobs, rely on the log and final/truncated output instead of repeatedly polling.",
+			"exec_command & write_stdin: In tty mode the tool reply only shows the current visible screen. Input lines with \\r rather than \\n for compatibility.",
 			"exec_command, write_stdin, kill_session: In codemode, results are { details, text }. Use r.details only when you need structured data. In most cases just call text(r.text) to display the formatted reply. NEVER just text(r): output gets repeated.",
-			`exec_command, write_stdin, kill_session, list_sessions: If the tool output contains a log number, you can read ${OUTPUT_LOG_PATH_TEMPLATE} under Pi's cwd for the full command output.`,
+			`exec_command, write_stdin, kill_session, list_sessions: If the tool output contains a log number, you can read ${OUTPUT_LOG_PATH_TEMPLATE} under <cwd> for the full command output.`,
 		],
 		outputSchema: writeStdinScriptResultSchema,
 		parameters: Type.Object({
@@ -974,12 +967,12 @@ export default function (pi: ExtensionAPI) {
 			chars: Type.Optional(
 				Type.String({
 					description:
-						"Text with C-style escapes: \\xHH, \\uHHHH, \\u{H\u2026}, \\n \\r \\t \\0 \\a \\e \\b \\f \\v \\\\ \\\". Unknown \\X preserved literally. Mutually exclusive with chars_hex.",
+						"Text with C-style escapes: \\xHH \\uHHHH \\n \\r \\t \\0 ...",
 				}),
 			),
 			chars_hex: Type.Optional(
 				Type.String({
-					description: "Exact bytes as hex digits (e.g. '1a 2B dF'). Case-insensitive; whitespace is ignored. Each byte needs two hex digits. Mutually exclusive with chars.",
+					description: "Exact bytes as hex digits (e.g. '1a 2B dF'). Case-insensitive; whitespace is ignored. Each byte needs two hex digits.",
 				}),
 			),
 			yield_time_ms: Type.Optional(
@@ -1008,13 +1001,12 @@ export default function (pi: ExtensionAPI) {
 		name: "kill_session",
 		label: "kill_session",
 		description:
-			"Terminate a session with SIGTERM, escalating to SIGKILL after 2s on POSIX; Windows force-kills all session processes for any signal. Returns `[killed #N]` or `[kill failed #N]`, where N is the session ID. A successful kill invalidates the session ID and suppresses its wake; a failed kill won't stop the session.",
-		promptSnippet: "Terminate a session",
+			"Terminate a session. Returns [killed #N] or [kill failed #N], where N is the session ID. A successful kill invalidates the session ID and suppresses its wake; a failed kill won't stop the session.",
 		outputSchema: killScriptResultSchema,
 		parameters: Type.Object({
 			session_id: Type.Number({ description: "Session to terminate." }),
 			signal: Type.Optional(
-				Type.String({ description: 'Initial signal (default "SIGTERM"). Examples: SIGINT, SIGHUP, SIGKILL.' }),
+				Type.String({ description: 'Initial signal (default SIGTERM). Examples: SIGINT, SIGHUP, SIGKILL.' }),
 			),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, eventCtx) {
@@ -1073,7 +1065,6 @@ export default function (pi: ExtensionAPI) {
 		name: "list_sessions",
 		label: "list_sessions",
 		description: "List live unified-exec sessions and exits with output still available. Use write_stdin to collect final output.",
-		promptSnippet: "List live sessions and exits awaiting collection",
 		outputSchema: listSessionsScriptResultSchema,
 		parameters: Type.Object({}),
 		async execute(_toolCallId, _params, _signal, _onUpdate, eventCtx) {
