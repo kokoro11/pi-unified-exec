@@ -904,7 +904,7 @@ export default function (pi: ExtensionAPI) {
 			'Run a command in a persistent session. [running #N] means N is the session_id; [exited ok] or [exited error N] means the command finished with exit code 0 or N.',
 		promptSnippet: "Run a routine shell command or an async/interactive task",
 		promptGuidelines: [
-			"exec_command & write_stdin: Use the default yield_time_ms for routine commands and their final poll. Use a short yield_time_ms when starting or driving an interactive task. Use yield_time_ms: 0 to start a background task and return without waiting.",
+			"exec_command & write_stdin: Use a short yield_time_ms when starting or driving an interactive task. Use yield_time_ms: 0 to start a background task and return without waiting. For other tasks, do not set yield_time_ms lower than the default 10s.",
 			"exec_command & write_stdin: Only set on_exit to wake when the user asks for auto-resume.",
 		],
 		outputSchema: execCommandScriptResultSchema,
